@@ -545,47 +545,61 @@ func handleList(cfg config) http.HandlerFunc {
 	}
 }
 
+type deleteResponse struct {
+	Success bool   `json:"success"`
+	Name    string `json:"name,omitempty"`
+	Private bool   `json:"private,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 // handleDelete removes an uploaded file and its original-name sidecar.
 // Token-authenticated. Private files are addressed with ?private=1.
 func handleDelete(cfg config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !checkAuth(r, cfg.tokens) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			writeJSON(w, http.StatusUnauthorized, deleteResponse{Error: "unauthorized"})
 			return
 		}
 		name := r.PathValue("name")
 		if !validFileSegment(name) {
-			http.NotFound(w, r)
+			writeJSON(w, http.StatusNotFound, deleteResponse{Error: "invalid file name"})
 			return
 		}
+		private := r.URL.Query().Get("private") == "1"
 		dir := cfg.dataDir
-		if r.URL.Query().Get("private") == "1" {
+		if private {
 			dir = filepath.Join(cfg.dataDir, "private")
 		}
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
 		if err != nil {
 			if os.IsNotExist(err) {
-				http.NotFound(w, r)
+				writeJSON(w, http.StatusNotFound, deleteResponse{Error: "file not found"})
 				return
 			}
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeJSON(w, http.StatusInternalServerError, deleteResponse{Error: "internal error"})
 			return
 		}
 		if !info.Mode().IsRegular() {
-			http.NotFound(w, r)
+			writeJSON(w, http.StatusNotFound, deleteResponse{Error: "not a regular file"})
 			return
 		}
 		if err := os.Remove(path); err != nil {
 			if os.IsNotExist(err) {
-				http.NotFound(w, r)
+				writeJSON(w, http.StatusNotFound, deleteResponse{Error: "file not found"})
 				return
 			}
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			writeJSON(w, http.StatusInternalServerError, deleteResponse{Error: "internal error"})
 			return
 		}
 		_ = os.Remove(filepath.Join(dir, "."+name+".orig"))
-		w.WriteHeader(http.StatusNoContent)
+		writeJSON(w, http.StatusOK, deleteResponse{Success: true, Name: name, Private: private})
 	}
 }
 

@@ -90,16 +90,19 @@ curl "https://host/api/files?private=1" \
 ```bash
 curl -X DELETE https://host/api/files/<name> \
   -H "Authorization: Bearer $UPLOAD_TOKEN"
-# => 204 No Content
+# => {"success":true,"name":"<name>"}
 
 # private files
 curl -X DELETE "https://host/api/files/<name>?private=1" \
   -H "Authorization: Bearer $UPLOAD_TOKEN"
+# => {"success":true,"name":"<name>","private":true}
 ```
 
 Deletes an uploaded file and its `.orig` sidecar. Requires the same Bearer
-token as uploads; unknown names return `404`. Names containing path
-separators or starting with `.` are rejected.
+token as uploads. Success returns `200` with `{"success":true,...}`; failures
+return the HTTP error status with `{"success":false,"error":"..."}` (for
+example `404 {"success":false,"error":"file not found"}`). Names containing
+path separators or starting with `.` are rejected.
 
 ## Private uploads
 

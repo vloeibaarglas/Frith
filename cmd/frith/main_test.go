@@ -517,6 +517,13 @@ func TestDeleteRequiresAuth(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("delete no token = %d, want 401", rr.Code)
 	}
+	var denied deleteResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &denied); err != nil {
+		t.Fatal(err)
+	}
+	if denied.Success || denied.Error != "unauthorized" {
+		t.Fatalf("unauthorized response = %+v", denied)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "AbCdEf.png")); err != nil {
 		t.Fatalf("file should remain: %v", err)
 	}
@@ -536,8 +543,15 @@ func TestDeleteFileAndSidecar(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer sekrit")
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("delete = %d (%s), want 204", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete = %d (%s), want 200", rr.Code, rr.Body.String())
+	}
+	var deleted deleteResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted.Success || deleted.Name != "AbCdEf.png" || deleted.Private {
+		t.Fatalf("delete response = %+v", deleted)
 	}
 	for _, name := range []string{"AbCdEf.png", ".AbCdEf.png.orig"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
@@ -549,6 +563,13 @@ func TestDeleteFileAndSidecar(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("second delete = %d, want 404", rr.Code)
+	}
+	var missing deleteResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &missing); err != nil {
+		t.Fatal(err)
+	}
+	if missing.Success || missing.Error != "file not found" {
+		t.Fatalf("missing response = %+v", missing)
 	}
 }
 
@@ -565,8 +586,15 @@ func TestDeletePrivate(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer sekrit")
 	rr := httptest.NewRecorder()
 	testMux(t, cfg).ServeHTTP(rr, req)
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("delete private = %d, want 204", rr.Code)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete private = %d (%s), want 200", rr.Code, rr.Body.String())
+	}
+	var deleted deleteResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted.Success || deleted.Name != "AbCdEf.png" || !deleted.Private {
+		t.Fatalf("delete private response = %+v", deleted)
 	}
 	if _, err := os.Stat(filepath.Join(pdir, "AbCdEf.png")); !os.IsNotExist(err) {
 		t.Fatalf("private file should be removed, got %v", err)
