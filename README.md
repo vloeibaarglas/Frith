@@ -43,6 +43,18 @@ Everything is configurable via env vars or flags (flags win).
 
 Files are served at `{UPLOAD_PATH}/{name}` (default `/`). A file is accepted when its extension is **not denied** and (if the allow-list is non-empty) **is in the allow-list**.
 
+Default allow-list: `png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`, `avif`, `mp4`, `webm`, `mov`, `m4v`, `pdf`, `html`, `htm`, `txt`, `md`, `json`, `csv`, `css`, `js`, `xml`, `zip`, `gz`, `apk`, `aab`, `apks`, `xapk`. Files without an extension are rejected unless `UPLOAD_ALLOW` is explicitly set to an empty string (allow all).
+
+## API
+
+| Method   | Path                  | Auth   | Purpose                                    |
+|----------|-----------------------|--------|--------------------------------------------|
+| `GET`    | `/api/healthcheck`    | none   | Liveness probe                             |
+| `POST`   | `/api/upload`         | Bearer | Upload one or more files                   |
+| `GET`    | `/api/files`          | Bearer | Inventory (`UPLOAD_LIST=true`)             |
+| `DELETE` | `/api/files/{name}`   | Bearer | Delete a file and its `.orig` sidecar      |
+| `GET`    | `{UPLOAD_PATH}/{name}`| none   | Serve an uploaded file                     |
+
 ## Upload
 
 ```bash
@@ -51,6 +63,43 @@ curl -X POST https://host/api/upload \
   -F "file=@photo.png"
 # => {"files":[{"url":"https://host/x9F2aB.png"}]}
 ```
+
+Raw uploads use `?ext=<extension>` (or a recognized `Content-Type`) and send the body directly:
+
+```bash
+curl -X POST "https://host/api/upload?ext=png" \
+  -H "Authorization: Bearer $UPLOAD_TOKEN" \
+  --data-binary @photo.png
+```
+
+## List
+
+Enable with `UPLOAD_LIST=true` (or `-list`). The inventory is token-authenticated and returns `name`, `type`, `size`, `date`, and `originalName` when enabled. Private files are hidden unless `?private=1` is passed.
+
+```bash
+curl https://host/api/files \
+  -H "Authorization: Bearer $UPLOAD_TOKEN"
+# => {"files":[{"name":"x9F2aB.png","type":"image/png","size":1234,"date":"..."}]}
+
+curl "https://host/api/files?private=1" \
+  -H "Authorization: Bearer $UPLOAD_TOKEN"
+```
+
+## Delete
+
+```bash
+curl -X DELETE https://host/api/files/<name> \
+  -H "Authorization: Bearer $UPLOAD_TOKEN"
+# => 204 No Content
+
+# private files
+curl -X DELETE "https://host/api/files/<name>?private=1" \
+  -H "Authorization: Bearer $UPLOAD_TOKEN"
+```
+
+Deletes an uploaded file and its `.orig` sidecar. Requires the same Bearer
+token as uploads; unknown names return `404`. Names containing path
+separators or starting with `.` are rejected.
 
 ## Private uploads
 

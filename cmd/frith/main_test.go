@@ -37,6 +37,7 @@ func testMux(t *testing.T, cfg config) http.Handler {
 	if cfg.list {
 		mux.HandleFunc("GET /api/files", handleList(cfg))
 	}
+	mux.HandleFunc("DELETE /api/files/{name}", handleDelete(cfg))
 	return withHeaders(mux)
 }
 
@@ -502,6 +503,97 @@ func TestOriginalNameSanitized(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(cfg.dataDir, sidecar))
 	if string(b) != "evil..png" {
 		t.Fatalf("sanitized name = %q, want evil..png", string(b))
+	}
+}
+
+func TestDeleteRequiresAuth(t *testing.T) {
+	cfg, dir := testConfig(t)
+	if err := os.WriteFile(filepath.Join(dir, "AbCdEf.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("DELETE", "/api/files/AbCdEf.png", nil)
+	rr := httptest.NewRecorder()
+	testMux(t, cfg).ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("delete no token = %d, want 401", rr.Code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "AbCdEf.png")); err != nil {
+		t.Fatalf("file should remain: %v", err)
+	}
+}
+
+func TestDeleteFileAndSidecar(t *testing.T) {
+	cfg, dir := testConfig(t)
+	if err := os.WriteFile(filepath.Join(dir, "AbCdEf.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".AbCdEf.png.orig"), []byte("photo.png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := testMux(t, cfg)
+
+	req := httptest.NewRequest("DELETE", "/api/files/AbCdEf.png", nil)
+	req.Header.Set("Authorization", "Bearer sekrit")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d (%s), want 204", rr.Code, rr.Body.String())
+	}
+	for _, name := range []string{"AbCdEf.png", ".AbCdEf.png.orig"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s should be removed, got %v", name, err)
+		}
+	}
+
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("second delete = %d, want 404", rr.Code)
+	}
+}
+
+func TestDeletePrivate(t *testing.T) {
+	cfg, dir := testConfig(t)
+	pdir := filepath.Join(dir, "private")
+	if err := os.MkdirAll(pdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pdir, "AbCdEf.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("DELETE", "/api/files/AbCdEf.png?private=1", nil)
+	req.Header.Set("Authorization", "Bearer sekrit")
+	rr := httptest.NewRecorder()
+	testMux(t, cfg).ServeHTTP(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("delete private = %d, want 204", rr.Code)
+	}
+	if _, err := os.Stat(filepath.Join(pdir, "AbCdEf.png")); !os.IsNotExist(err) {
+		t.Fatalf("private file should be removed, got %v", err)
+	}
+}
+
+func TestDeleteRejectsUnsafeNames(t *testing.T) {
+	cfg, dir := testConfig(t)
+	outside := filepath.Join(filepath.Dir(dir), "victim.png")
+	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(outside) })
+
+	h := handleDelete(cfg)
+	for _, name := range []string{"", ".", "..", "../victim.png", "sub/x.png", ".hidden", "a\x00b"} {
+		req := httptest.NewRequest("DELETE", "/api/files/x", nil)
+		req.Header.Set("Authorization", "Bearer sekrit")
+		req.SetPathValue("name", name)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("delete %q = %d, want 404", name, rr.Code)
+		}
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("victim should remain: %v", err)
 	}
 }
 

@@ -138,6 +138,7 @@ func main() {
 	if cfg.list {
 		mux.HandleFunc("GET /api/files", handleList(cfg))
 	}
+	mux.HandleFunc("DELETE /api/files/{name}", handleDelete(cfg))
 
 	srv := &http.Server{
 		Addr:              cfg.addr,
@@ -242,7 +243,7 @@ func withHeaders(next http.Handler) http.Handler {
 func serveFile(cfg config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("file")
-		if name == "" || strings.HasPrefix(name, ".") {
+		if !validFileSegment(name) {
 			http.NotFound(w, r)
 			return
 		}
@@ -542,6 +543,59 @@ func handleList(cfg config) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"files": files})
 	}
+}
+
+// handleDelete removes an uploaded file and its original-name sidecar.
+// Token-authenticated. Private files are addressed with ?private=1.
+func handleDelete(cfg config) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !checkAuth(r, cfg.tokens) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		name := r.PathValue("name")
+		if !validFileSegment(name) {
+			http.NotFound(w, r)
+			return
+		}
+		dir := cfg.dataDir
+		if r.URL.Query().Get("private") == "1" {
+			dir = filepath.Join(cfg.dataDir, "private")
+		}
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				http.NotFound(w, r)
+				return
+			}
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		if err := os.Remove(path); err != nil {
+			if os.IsNotExist(err) {
+				http.NotFound(w, r)
+				return
+			}
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		_ = os.Remove(filepath.Join(dir, "."+name+".orig"))
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// validFileSegment reports whether name is a safe stored filename: a plain
+// basename with no path separators or leading dot.
+func validFileSegment(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.HasPrefix(name, ".") &&
+		!strings.ContainsAny(name, `/\`) &&
+		!strings.ContainsRune(name, 0)
 }
 
 // checkAuth validates the Authorization header. Only the standard
